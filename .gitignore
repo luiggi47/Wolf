@@ -1,0 +1,11 @@
+oap-sdk
+dist/
+/preview/
+*.mgu
+*.tgz
+*.pem
+*.key
+*.log
+node_modules/
+__pycache__/
+.DS_Store
