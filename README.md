@@ -25,7 +25,7 @@ A car-monitoring app for BMW's iDrive 7 (MGU) head unit, made for the B58.
 You need a car with the [MGU Store](https://github.com/robertnisipeanu/mgu-store).
 
 1. In the Store, open **Sources**, then **Add source**.
-2. Type `luiggi47/wolf-monitor` and choose the `main` branch.
+2. Type `luiggi47/Wolf` and choose the `main` branch.
 3. Install **Wolf Monitor**. The head unit builds it from this source.
 
 It needs the GPU renderer and Controller gate tools from [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps), which the Store includes as a source.
