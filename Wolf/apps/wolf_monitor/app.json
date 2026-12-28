@@ -1,0 +1,1182 @@
+{
+  "id": "wolf_monitor",
+  "title": "Wolf Monitor",
+  "description": "Boost, oil pressure, intake air, transmission, coolant, oil temperature and ethanol with your own warning limits that flash red, tyre pressures and temperatures, warm-up, exhaust valve, engine map and Max Cooling (bootmod3 / MHD), xDrive off (experimental) and a fault reader",
+  "version": "0.4.0",
+  "vendor": "custom",
+  "loggingId": "OAB1",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "config": {
+    "dids": {
+      "comment": "What the engine unit (18 = 0x12) and the gearbox (24 = 0x18) are asked, in this order; the first plausible answer is kept. value = raw * factor + offset. Pressures: bar, absolute (the outside air's is taken off); temperatures: deg C. The F4xx and OBD ones are standard. The others are BMW's, from the description of another engine unit (DME8FF): check them on your car, and put your engine's own identifier first if a value shows no data.",
+      "rpm": [
+        {
+          "obd": "0C",
+          "bytes": 2,
+          "factor": 0.25,
+          "min": 0,
+          "max": 10000,
+          "timeoutMs": 800
+        }
+      ],
+      "baro": [
+        {
+          "did": "F433",
+          "bytes": 1,
+          "factor": 0.01,
+          "min": 0.5,
+          "max": 1.15,
+          "timeoutMs": 800
+        },
+        {
+          "obd": "33",
+          "bytes": 1,
+          "factor": 0.01,
+          "min": 0.5,
+          "max": 1.15,
+          "timeoutMs": 800
+        },
+        {
+          "did": "4201",
+          "bytes": 2,
+          "factor": 3.90625e-05,
+          "min": 0.5,
+          "max": 1.15,
+          "timeoutMs": 800
+        }
+      ],
+      "oilPress": [
+        {
+          "did": "4436",
+          "bytes": 2,
+          "factor": 0.001,
+          "min": 0.5,
+          "max": 13,
+          "note": "I_DRUCK_OEL_IST_ABS, hPa",
+          "timeoutMs": 800
+        },
+        {
+          "did": "586F",
+          "bytes": 2,
+          "signed": true,
+          "factor": 0.001,
+          "min": 0.5,
+          "max": 13,
+          "note": "hPa",
+          "timeoutMs": 800
+        }
+      ],
+      "boost": [
+        {
+          "did": "F487",
+          "bytes": 2,
+          "at": 1,
+          "factor": 0.0003125,
+          "min": 0.1,
+          "max": 5,
+          "timeoutMs": 800
+        },
+        {
+          "did": "F470",
+          "bytes": 2,
+          "at": 3,
+          "factor": 0.0003125,
+          "min": 0.1,
+          "max": 5,
+          "timeoutMs": 800
+        },
+        {
+          "did": "580B",
+          "bytes": 2,
+          "factor": 3.90625e-05,
+          "min": 0.1,
+          "max": 5,
+          "timeoutMs": 800
+        },
+        {
+          "did": "F40B",
+          "bytes": 1,
+          "factor": 0.01,
+          "min": 0.1,
+          "max": 2.55,
+          "timeoutMs": 800
+        },
+        {
+          "obd": "0B",
+          "bytes": 1,
+          "factor": 0.01,
+          "min": 0.1,
+          "max": 2.55,
+          "timeoutMs": 800
+        }
+      ],
+      "iat": [
+        {
+          "did": "F40F",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 150,
+          "timeoutMs": 800
+        },
+        {
+          "obd": "0F",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 150,
+          "timeoutMs": 800
+        },
+        {
+          "did": "580F",
+          "bytes": 1,
+          "factor": 0.75,
+          "offset": -48,
+          "min": -40,
+          "max": 150,
+          "timeoutMs": 800
+        },
+        {
+          "did": "F477",
+          "bytes": 1,
+          "at": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 150,
+          "timeoutMs": 800
+        }
+      ],
+      "trans": [
+        {
+          "ecu": 24,
+          "did": "6000",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 160,
+          "note": "ZF 8HP",
+          "timeoutMs": 800
+        },
+        {
+          "did": "4650",
+          "bytes": 1,
+          "factor": 0.75,
+          "offset": -48,
+          "min": -40,
+          "max": 160,
+          "timeoutMs": 800
+        }
+      ],
+      "coolant": [
+        {
+          "obd": "05",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 160,
+          "timeoutMs": 800
+        },
+        {
+          "did": "F405",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 160,
+          "timeoutMs": 800
+        }
+      ],
+      "oilTemp": [
+        {
+          "obd": "5C",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 170,
+          "timeoutMs": 800
+        },
+        {
+          "did": "F45C",
+          "bytes": 1,
+          "offset": -40,
+          "min": -40,
+          "max": 170,
+          "timeoutMs": 800
+        },
+        {
+          "did": "4402",
+          "bytes": 2,
+          "factor": 0.75,
+          "offset": -48,
+          "min": -40,
+          "max": 170,
+          "timeoutMs": 800
+        }
+      ]
+    },
+    "bm3Ethanol": {
+      "comment": "bootmod3's ethanol channel in the engine unit's memory: its address differs per engine software and is not known for yours. address / copy: hex, type: see TYPES in ethanol.js. null: not read.",
+      "address": null,
+      "copy": null,
+      "type": "u8",
+      "exact": true
+    },
+    "bm3MarkerAddress": "807FFE50"
+  },
+  "signals": {
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "the car locked and left: the diagnostic link sends nothing, so it can sleep (kit/runtime/condition.js)",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "the car's pressure unit, for its boost signal",
+      "statusNewCurrentUnitsStatusExt": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "statusSwitchDriveDynamicSport2": "rs",
+      "statusFESVehicleDynamicSwitchHMI": "rs"
+    },
+    "de.bmw.infrastructure.analytics.BasicDataSet": {
+      "_optional": "gearbox oil temperature where the gearbox does not answer",
+      "basicDataSet": "s"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "tyres: else asked of the stability control",
+      "statusTyreTemperature": "rs",
+      "statusTyrePressure": "rs",
+      "statusTargetTyrePressure": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Wolf Monitor",
+      "buttons": [
+        [
+          "BTN_PAGE",
+          "Next page"
+        ],
+        [
+          "BTN_ACK",
+          "Acknowledge"
+        ],
+        [
+          "BTN_OPEN",
+          "Open"
+        ],
+        [
+          "BTN_CLOSE",
+          "Close"
+        ],
+        [
+          "BTN_OEM",
+          "OEM"
+        ],
+        [
+          "BTN_DRIVE",
+          "Drive mode"
+        ],
+        [
+          "BTN_SCAN",
+          "Scan"
+        ],
+        [
+          "BTN_CLEAR",
+          "Clear all"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "tuner",
+      "label": "Tuning platform",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Stock / other · no map switching"
+        ],
+        [
+          "mhd",
+          "MHD · engine map, Max Cooling"
+        ],
+        [
+          "bm3",
+          "bootmod3 · engine map"
+        ]
+      ]
+    },
+    {
+      "key": "mapPin",
+      "label": "PIN for the engine map",
+      "type": "bool",
+      "default": false,
+      "when": {
+        "tuner": [
+          "mhd",
+          "bm3"
+        ]
+      }
+    },
+    {
+      "key": "mapPinCode",
+      "label": "Engine map PIN",
+      "type": "object",
+      "default": {},
+      "hidden": true
+    },
+    {
+      "key": "oilPressIdle",
+      "label": "Oil pressure too low at idle: below",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "bar",
+      "unitBy": "pressUnit",
+      "units": {
+        "psi": {
+          "unit": "psi",
+          "mul": 14.5038
+        }
+      },
+      "default": 1.0,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        0.4,
+        0.6,
+        0.8,
+        1.0,
+        1.2,
+        1.4,
+        1.6,
+        1.8,
+        2.0,
+        2.2,
+        2.4,
+        2.6,
+        2.8,
+        3.0
+      ]
+    },
+    {
+      "key": "oilPressHigh",
+      "label": "Oil pressure too low from 4,000 rpm: below",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "bar",
+      "unitBy": "pressUnit",
+      "units": {
+        "psi": {
+          "unit": "psi",
+          "mul": 14.5038
+        }
+      },
+      "default": 2.0,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75,
+        3.0,
+        3.25,
+        3.5,
+        3.75,
+        4.0,
+        4.25,
+        4.5,
+        4.75,
+        5.0,
+        5.25,
+        5.5,
+        5.75,
+        6.0
+      ]
+    },
+    {
+      "key": "iatMax",
+      "label": "Intake air too hot: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 60,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55,
+        60,
+        65,
+        70,
+        75,
+        80,
+        85,
+        90,
+        95,
+        100
+      ]
+    },
+    {
+      "key": "transMax",
+      "label": "Transmission too hot: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 110,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        80,
+        85,
+        90,
+        95,
+        100,
+        105,
+        110,
+        115,
+        120,
+        125,
+        130,
+        135,
+        140
+      ]
+    },
+    {
+      "key": "coolantMax",
+      "label": "Coolant too hot: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 115,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        90,
+        95,
+        100,
+        105,
+        110,
+        115,
+        120,
+        125,
+        130
+      ]
+    },
+    {
+      "key": "oilTempMax",
+      "label": "Engine oil too hot: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 130,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        100,
+        105,
+        110,
+        115,
+        120,
+        125,
+        130,
+        135,
+        140,
+        145,
+        150
+      ]
+    },
+    {
+      "key": "boostMaxWarn",
+      "label": "Boost too high: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "bar",
+      "unitBy": "pressUnit",
+      "units": {
+        "psi": {
+          "unit": "psi",
+          "mul": 14.5038
+        }
+      },
+      "default": 2.0,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        0.6,
+        0.7,
+        0.8,
+        0.9,
+        1.0,
+        1.1,
+        1.2,
+        1.3,
+        1.4,
+        1.5,
+        1.6,
+        1.7,
+        1.8,
+        1.9,
+        2.0,
+        2.1,
+        2.2,
+        2.3,
+        2.4,
+        2.5,
+        2.6,
+        2.7,
+        2.8,
+        2.9,
+        3.0,
+        3.1,
+        3.2,
+        3.3,
+        3.4
+      ]
+    },
+    {
+      "key": "ethMin",
+      "label": "Ethanol too low: below",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "%",
+      "default": 0,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55,
+        60,
+        65,
+        70,
+        75,
+        80,
+        85
+      ]
+    },
+    {
+      "key": "ethMax",
+      "label": "Ethanol too high: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "%",
+      "default": 0,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55,
+        60,
+        65,
+        70,
+        75,
+        80,
+        85,
+        90,
+        95
+      ]
+    },
+    {
+      "key": "tyreMin",
+      "label": "Tyre pressure too low: below",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "bar",
+      "unitBy": "pressUnit",
+      "units": {
+        "psi": {
+          "unit": "psi",
+          "mul": 14.5038
+        }
+      },
+      "default": 1.8,
+      "labels": {
+        "0": "Off"
+      },
+      "steps": [
+        0,
+        1.2,
+        1.3,
+        1.4,
+        1.5,
+        1.6,
+        1.7,
+        1.8,
+        1.9,
+        2.0,
+        2.1,
+        2.2,
+        2.3,
+        2.4,
+        2.5,
+        2.6,
+        2.7,
+        2.8,
+        2.9,
+        3.0
+      ]
+    },
+    {
+      "key": "tyreMax",
+      "label": "Tyre too hot: above",
+      "group": "Warning limits",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 90,
+      "steps": [
+        0,
+        50,
+        55,
+        60,
+        65,
+        70,
+        75,
+        80,
+        85,
+        90,
+        95,
+        100,
+        105,
+        110,
+        115,
+        120
+      ],
+      "labels": {
+        "0": "Off"
+      }
+    },
+    {
+      "key": "early",
+      "label": "Amber before the limit is reached",
+      "group": "Warning limits",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "flash",
+      "label": "When a limit is passed",
+      "type": "choice",
+      "default": "screen",
+      "options": [
+        [
+          "screen",
+          "Whole screen flashes red"
+        ],
+        [
+          "tile",
+          "Only the value flashes red"
+        ]
+      ],
+      "group": "Warning limits"
+    },
+    {
+      "key": "warmOil",
+      "label": "Oil is warm at",
+      "group": "Warm-up",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 80,
+      "steps": [
+        60,
+        70,
+        75,
+        80,
+        85,
+        90,
+        100
+      ]
+    },
+    {
+      "key": "warmCoolant",
+      "label": "Coolant is warm at",
+      "group": "Warm-up",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 80,
+      "steps": [
+        60,
+        70,
+        75,
+        80,
+        85,
+        90
+      ]
+    },
+    {
+      "key": "warmTrans",
+      "label": "Transmission is warm at",
+      "group": "Warm-up",
+      "type": "number",
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "default": 60,
+      "steps": [
+        40,
+        50,
+        60,
+        70,
+        80
+      ]
+    },
+    {
+      "key": "coldRev",
+      "label": "Stay below until the oil is warm",
+      "group": "Warm-up",
+      "type": "number",
+      "unit": "rpm",
+      "default": 3500,
+      "steps": [
+        2000,
+        2500,
+        3000,
+        3500,
+        4000,
+        4500,
+        5000
+      ]
+    },
+    {
+      "key": "arm",
+      "label": "Exhaust valve control",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Disarmed · simulated (safe)"
+        ],
+        [
+          "on",
+          "Armed · actuates the real valve"
+        ]
+      ],
+      "group": "Exhaust valve"
+    },
+    {
+      "key": "hold",
+      "label": "Hold Open / Close",
+      "type": "choice",
+      "default": "on",
+      "options": [
+        [
+          "on",
+          "On · sent again every 15 s"
+        ],
+        [
+          "fast",
+          "On · sent again every 5 s"
+        ],
+        [
+          "off",
+          "Off · the car takes over after ~20 s"
+        ]
+      ],
+      "group": "Exhaust valve"
+    },
+    {
+      "key": "closeLimit",
+      "label": "Close: hand back above",
+      "type": "choice",
+      "default": "4000",
+      "options": [
+        [
+          "2500",
+          "2,500 rpm"
+        ],
+        [
+          "3000",
+          "3,000 rpm"
+        ],
+        [
+          "3500",
+          "3,500 rpm"
+        ],
+        [
+          "4000",
+          "4,000 rpm"
+        ],
+        [
+          "4500",
+          "4,500 rpm"
+        ],
+        [
+          "5000",
+          "5,000 rpm"
+        ],
+        [
+          "5500",
+          "5,500 rpm"
+        ],
+        [
+          "off",
+          "Never (not recommended)"
+        ]
+      ],
+      "group": "Exhaust valve"
+    },
+    {
+      "key": "driveLink",
+      "label": "Flap follows the driving mode",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "on",
+          "On"
+        ]
+      ],
+      "hidden": true
+    },
+    {
+      "key": "xdrive",
+      "label": "xDrive control (experimental)",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Off · nothing is sent (safe)"
+        ],
+        [
+          "on",
+          "On · xDrive can be switched off until ignition off"
+        ]
+      ]
+    },
+    {
+      "key": "xdriveWheel",
+      "label": "Hold the Cancel key (experimental)",
+      "group": "Steering wheel",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Off · the steering wheel is not read"
+        ],
+        [
+          "flap",
+          "Exhaust valve · open / back"
+        ],
+        [
+          "on",
+          "xDrive · off / on, standing still"
+        ],
+        [
+          "learn",
+          "Learn · hold Cancel 3 s, release"
+        ]
+      ]
+    },
+    {
+      "key": "xdriveWheelHold",
+      "label": "How long Cancel is held",
+      "group": "Steering wheel",
+      "type": "choice",
+      "default": "4",
+      "options": [
+        [
+          "2",
+          "2 s"
+        ],
+        [
+          "3",
+          "3 s"
+        ],
+        [
+          "4",
+          "4 s"
+        ]
+      ]
+    },
+    {
+      "key": "scope",
+      "label": "Faults to read",
+      "type": "choice",
+      "default": "current",
+      "options": [
+        [
+          "current",
+          "Current"
+        ],
+        [
+          "all",
+          "Incl. history"
+        ]
+      ],
+      "group": "Faults"
+    },
+    {
+      "key": "tempUnit",
+      "label": "Temperature unit",
+      "type": "choice",
+      "default": "c",
+      "options": [
+        [
+          "c",
+          "Celsius"
+        ],
+        [
+          "f",
+          "Fahrenheit"
+        ]
+      ]
+    },
+    {
+      "key": "pressUnit",
+      "label": "Pressure unit",
+      "type": "choice",
+      "default": "bar",
+      "options": [
+        [
+          "bar",
+          "bar"
+        ],
+        [
+          "psi",
+          "psi"
+        ]
+      ]
+    },
+    {
+      "key": "boostMax",
+      "label": "Boost gauge up to",
+      "type": "choice",
+      "default": "2.5",
+      "options": [
+        [
+          "2.0",
+          "2.0 bar / 30 psi"
+        ],
+        [
+          "2.5",
+          "2.5 bar / 35 psi"
+        ],
+        [
+          "3.0",
+          "3.0 bar / 45 psi"
+        ],
+        [
+          "3.5",
+          "3.5 bar / 50 psi"
+        ]
+      ]
+    },
+    {
+      "key": "theme",
+      "label": "Colour theme",
+      "type": "choice",
+      "default": "m_tricolour",
+      "options": [
+        [
+          "m_red",
+          "M Red"
+        ],
+        [
+          "m_tricolour",
+          "M Tricolour"
+        ],
+        [
+          "ice",
+          "Ice White"
+        ],
+        [
+          "amber",
+          "Night Amber"
+        ]
+      ]
+    },
+    {
+      "key": "layout",
+      "label": "Screen layout",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Full screen"
+        ],
+        [
+          "standard",
+          "Standard"
+        ]
+      ]
+    },
+    {
+      "key": "renderer",
+      "label": "Renderer",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "GPU 60 fps (default)"
+        ],
+        [
+          "software",
+          "Software"
+        ]
+      ]
+    },
+    {
+      "key": "demo",
+      "label": "Demo data",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Never"
+        ],
+        [
+          "on",
+          "Always"
+        ]
+      ]
+    }
+  ]
+}
