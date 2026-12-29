@@ -1,33 +1,57 @@
 #!/usr/bin/env python3
-"""Wolf Monitor's logo, from docs/wolf_monitor/logo.jpg:
+"""Wolf Monitor's logo, from docs/wolf_monitor/wolf_performance.png (the wolf and WOLF PERFORMANCE, on transparent):
 
     python3 kit/tools/make_wolf_logo.py
 
-  icon.png     140 x 140, the round badge on transparent: the app's tile
-  logo_img.js  the same badge as cells for the car's renderer, which has no bitmap drawing: flat cells (one colour) and
-               shaded cells (a colour in each corner), found by splitting squares until each is close to the picture
+  icon.png     140 x 140, the wolf on black: the app's tile
+  logo_img.js  the wolf alone and the full logo as cells for the car's renderer, which has no bitmap drawing: flat cells
+               (one colour) and shaded cells (a colour in each corner), found by splitting squares until each is close to
+               the picture
 """
 import base64, os, struct, zlib
 from PIL import Image, ImageDraw
 
-APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'apps', 'wolf_monitor')
-N = 256                     # device pixels of the in-app badge
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+APP = os.path.join(ROOT, 'apps', 'wolf_monitor')
+WOLF_W, NAME_X = 457, 505   # in the source: the wolf ends, the name starts
 TOL = 16                    # largest colour error of a cell
-CX, CY, R = 620, 582, 513   # the silver ring in the source
 
 
-def badge(size):
-    im = Image.open(os.path.join(APP, '..', '..', 'docs', 'wolf_monitor', 'logo.jpg')).convert('RGB')
-    mask = Image.new('L', (im.width * 2, im.height * 2), 0)
-    ImageDraw.Draw(mask).ellipse([(CX - R) * 2, (CY - R + 10) * 2, (CX + R) * 2, (CY + R - 10) * 2], fill=255)
-    im.putalpha(mask.resize(im.size, Image.LANCZOS))
-    m = 6
-    return im.crop((CX - R - m, CY - R - m, CX + R + m, CY + R + m)).resize((size, size), Image.LANCZOS)
+def source():
+    im = Image.open(os.path.join(ROOT, 'docs', 'wolf_monitor', 'wolf_performance.png')).convert('RGBA')
+    wolf, name = im.crop((0, 0, WOLF_W, im.height)), im.crop((NAME_X, 0, im.width, im.height))
+    return im, wolf.crop(wolf.getchannel('A').point(lambda a: 255 * (a > 60)).getbbox()), name.crop(name.getchannel('A').point(lambda a: 255 * (a > 60)).getbbox())
 
 
-def main():
-    badge(140).save(os.path.join(APP, 'icon.png'))
-    px = badge(N).load()
+def fit(im, w, h):
+    k = min(w / im.width, h / im.height)
+    return im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+
+
+def icon(wolf):
+    n = 140 * 4
+    im = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle((0, 0, n - 1, n - 1), 72, fill=(0, 0, 0, 255))
+    a = fit(wolf, n - 72, n - 72)
+    im.alpha_composite(a, ((n - a.width) // 2, (n - a.height) // 2))
+    im.resize((140, 140), Image.LANCZOS).save(os.path.join(APP, 'icon.png'))
+
+
+def bar(wolf, name):
+    """one line for the strip on top of the pages: the name larger beside the wolf than in the full logo, to be read there"""
+    a, b = fit(wolf, 200, 50), fit(name, 380, 50)
+    im = Image.new('RGBA', (a.width + 14 + b.width, 50), (255, 255, 255, 0))
+    im.paste(a, (0, 0))
+    im.paste(b, (a.width + 14, (50 - b.height) // 2))
+    return im
+
+
+def cells(im):
+    """-> (w, h, flat, shaded, packed) of a picture"""
+    W, H = im.size
+    pic = Image.new('RGBA', ((W + 15) // 16 * 16, (H + 15) // 16 * 16), (255, 255, 255, 0))
+    pic.paste(im, (0, 0))
+    px = pic.load()
     flat, shaded = [], []
 
     def cell(x, y, w):
@@ -58,8 +82,8 @@ def main():
         for dx, dy in ((0, 0), (h, 0), (0, h), (h, h)):
             cell(x + dx, y + dy, h)
 
-    for y in range(0, N, 16):
-        for x in range(0, N, 16):
+    for y in range(0, pic.height, 16):
+        for x in range(0, pic.width, 16):
             cell(x, y, 16)
     # neighbours in a row with the same size and nearly the same colour become one flat cell
     flat.sort(key=lambda c: (c[2], c[1], c[0]))
@@ -70,32 +94,51 @@ def main():
             r[2] += w
         else:
             runs.append([x, y, w, w, c])
+    # and runs under each other with the same ends and colour one taller cell
+    last, tall = {}, []
+    for r in sorted(runs, key=lambda r: (r[1], r[0])):
+        x, y, w, h, c = r
+        q = last.get((x, w))
+        if q and q[1] + q[3] == y and all(abs(a - b) <= 6 for a, b in zip(q[4], c)):
+            q[3] += h
+        else:
+            tall.append(r)
+            last[(x, w)] = r
+    runs = tall
     out = b''.join(struct.pack('<4H', x, y, w, h) + bytes(c) for x, y, w, h, c in runs)
     out += b''.join(struct.pack('<4H', x, y, w, w) + b''.join(bytes(q) for q in c) for x, y, w, c in shaded)
-    data = base64.b64encode(zlib.compress(out, 9)).decode()
+    return W, H, len(runs), len(shaded), base64.b64encode(zlib.compress(out, 9)).decode()
+
+
+def main():
+    full, wolf, name = source()
+    icon(wolf)
+    pics = {'wolf': cells(fit(wolf, 400, 280)), 'full': cells(fit(full, 1168, 400)), 'bar': cells(bar(wolf, name))}
     with open(os.path.join(APP, 'logo_img.js'), 'w') as f:
-        f.write(JS % (N, len(runs), len(shaded), data))
-    print('flat', len(runs), 'shaded', len(shaded), 'bytes', len(data))
+        f.write(JS.replace('@PICS@', ',\n'.join("    %s: picture(%d, %d, %d, %d, '%s')" % ((k,) + v) for k, v in pics.items())))
+    for k, v in pics.items():
+        print(k, v[0], 'x', v[1], 'flat', v[2], 'shaded', v[3], 'bytes', len(v[4]))
 
 
 JS = """'use strict';
 /**
- * logo_img.js - the wolf badge, GENERATED by kit/tools/make_wolf_logo.py from docs/wolf_monitor/logo.jpg.
+ * logo_img.js - the Wolf Performance logo, GENERATED by kit/tools/make_wolf_logo.py from
+ * docs/wolf_monitor/wolf_performance.png: wolf (the head alone), full (with the name) and bar (both in one line).
  * The renderer draws no bitmaps, so it is cells: NF flat ones, NT with a colour in each corner (two triangles each).
- *   draw(cv, size)   onto a recorder (inside G.layer: drawn once into a texture)
- *   soft(cv)         as pixels, for the software renderer
+ *   .w .h            its size; draw it at that shape
+ *   .draw(cv, width) onto a recorder (inside G.layer: drawn once into a texture)
+ *   .soft(cv)        as pixels, for the software renderer
  */
 const zlib = require('zlib');
 const { OP } = require('./kit/record');
 
-const N = %d, NF = %d, NT = %d;
-const DATA = '%s';
+function picture(W, H, NF, NT, DATA) {
 let bytes = null;
 const load = () => bytes || (bytes = zlib.inflateSync(Buffer.from(DATA, 'base64')));
 const TAT = NF * 12;
 
-function draw(cv, size) {
-    const b = load(), s = size / N;
+function draw(cv, width) {
+    const b = load(), s = width / W;
     const at = (o) => [b.readUInt16LE(o) * s, b.readUInt16LE(o + 2) * s, b.readUInt16LE(o + 4) * s, b.readUInt16LE(o + 6) * s];
     if (NT && cv._grow) {
         cv._grow(2 + NT * 18);
@@ -118,30 +161,35 @@ function draw(cv, size) {
 }
 
 function soft(cv) {
-    const b = load(), P = new Uint8Array(N * N * 4);
+    const b = load(), PW = (W + 15) >> 4 << 4, PH = (H + 15) >> 4 << 4, P = new Uint8Array(PW * PH * 4);
     const cells = (o, stride, count, colour) => {
         for (let i = 0; i < count; i++, o += stride) {
             const x = b.readUInt16LE(o), y = b.readUInt16LE(o + 2), w = b.readUInt16LE(o + 4), h = b.readUInt16LE(o + 6);
-            for (let j = 0; j < h; j++) for (let k = 0; k < w; k++) for (let c = 0; c < 4; c++) P[((y + j) * N + x + k) * 4 + c] = colour(o + 8, c, w > 1 ? k / (w - 1) : 0, h > 1 ? j / (h - 1) : 0);
+            for (let j = 0; j < h; j++) for (let k = 0; k < w; k++) for (let c = 0; c < 4; c++) P[((y + j) * PW + x + k) * 4 + c] = colour(o + 8, c, w > 1 ? k / (w - 1) : 0, h > 1 ? j / (h - 1) : 0);
         }
     };
     cells(0, 12, NF, (o, c) => b[o + c]);
     cells(TAT, 24, NT, (o, c, u, v) => (b[o + c] * (1 - u) + b[o + 4 + c] * u) * (1 - v) + (b[o + 8 + c] * (1 - u) + b[o + 12 + c] * u) * v);
     // each pixel the mean of the badge's pixels under it
-    const W = cv.w, H = cv.h, out = cv.d;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const x0 = Math.floor(x * N / W), x1 = Math.max(x0 + 1, Math.ceil((x + 1) * N / W)), y0 = Math.floor(y * N / H), y1 = Math.max(y0 + 1, Math.ceil((y + 1) * N / H));
+    const w = cv.w, h = cv.h, out = cv.d;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const x0 = Math.floor(x * W / w), x1 = Math.max(x0 + 1, Math.ceil((x + 1) * W / w)), y0 = Math.floor(y * H / h), y1 = Math.max(y0 + 1, Math.ceil((y + 1) * H / h));
         const s = [0, 0, 0, 0];
         let n = 0;
-        for (let j = y0; j < Math.min(N, y1); j++) for (let i = x0; i < Math.min(N, x1); i++) { const q = (j * N + i) * 4, a = P[q + 3]; for (let c = 0; c < 3; c++) s[c] += P[q + c] * a; s[3] += a; n++; }
-        const o = (y * W + x) * 4;
+        for (let j = y0; j < Math.min(H, y1); j++) for (let i = x0; i < Math.min(W, x1); i++) { const q = (j * PW + i) * 4, a = P[q + 3]; for (let c = 0; c < 3; c++) s[c] += P[q + c] * a; s[3] += a; n++; }
+        const o = (y * w + x) * 4;
         if (s[3]) for (let c = 0; c < 3; c++) out[o + c] = s[c] / s[3];
         out[o + 3] = n ? s[3] / n : 0;
     }
     return cv;
 }
 
-module.exports = { N, draw, soft };
+return { w: W, h: H, draw, soft };
+}
+
+module.exports = {
+@PICS@,
+};
 """
 
 if __name__ == '__main__':

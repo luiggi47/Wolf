@@ -8,7 +8,7 @@
  *   faults.js    scans and clears           controller.js, auto.js ...   the exhaust valve, as in Engine Config
  *   tune.js      engine map, Max Cooling    xdrive.js   xDrive off / on: both unchanged from Engine Config
  *   tyres.js     the wheels                 warmup.js   warm or not, and in how many minutes
- *   ui.js        the pages                  logo_img.js   the badge
+ *   ui.js        the pages                  logo_img.js   the logo
  *
  *   ethanol.js, bm3find.js   the ethanol content, and where bootmod3 keeps it: unchanged from Flex Fuel
  *   pin.js       the map's PIN              cancel_hold.js, wheel_link.js   the Cancel key held: valve or xDrive
@@ -42,6 +42,8 @@ const { Warmup, PARTS } = require('./warmup');
 const { rescan, EVERY_MS: RESCAN_MS } = require('./rescan');
 
 const PSI = 14.5038;
+const SPLASH_MS = 2000;                      // the full logo, once as the app opens; never over an alarm
+const SPLASH_WAIT_MS = 1500;
 const TICK_MS = 100, MHD_READ_MS = 2000;
 // margin: amber this close to the limit; hyst: back inside by this much before red ends
 const CHANNELS = [
@@ -290,12 +292,23 @@ mgu.run({ async start(ctx) {
         xdriveOff: send(() => xdrive.requestOff()), xdriveOn: send(() => xdrive.requestOn()),
         open: press('OPEN'), close: press('CLOSED'), oem: press('OEM'), drive: press('DRIVE'),
         pinDigit: (n) => () => { pin.digit(n); repaint(); }, pinBack: () => { pin.back(); repaint(); },
+        splashDone: () => { splashEnd = 0; repaint(); },
         ack: () => { if (alarms.active().length) alarms.ack(); else alarms.dismiss(); repaint(); },
         scan: () => { detail = null; scroll.y = 0; return faults.scan(); },
         clear: () => faults.clear(),
         detail: (d) => { detail = d; repaint(); }, back: () => { detail = null; repaint(); },
     };
 
+    // the logo waits for the GPU renderer: the HMI's own image, shown until that connects, has another size and place, and
+    // the logo would jump. Without one it comes after SPLASH_WAIT_MS all the same
+    let splashEnd = null, splashFrom = null;
+    const splashing = (gpu) => {
+        const now = Date.now();
+        if (splashFrom === null) splashFrom = now;
+        if (alarms.active().length) splashEnd = 0;
+        if (splashEnd === null) { if (!gpu && now - splashFrom < SPLASH_WAIT_MS) return 'wait'; splashEnd = now + SPLASH_MS; }
+        return now < splashEnd ? 'logo' : null;
+    };
     const render = async () => {
         if (!values.boost) judge();
         if ((tab === EXHAUST || tab === TUNE) && !panicked && !faults.busy && sensors.condition >= 7 && Date.now() >= nextRead) {
@@ -309,17 +322,17 @@ mgu.run({ async start(ctx) {
         const vv = {};
         CHANNELS.filter((c) => !c.wheel).forEach((c) => { vv[c.key] = valueView(c); });
         const rpm = rpmNow();
-        const v = { tab, demo: demoOn(), strip: stripView(), flashing: alarms.flashing, flashScreen: settings.get('flash') !== 'tile', values: vv,
+        const cv = ctx.canvas(UI.W, UI.H) || new Canvas(UI.W, UI.H);
+        const v = { tab, splash: splashing(!!cv.place), demo: demoOn(), strip: stripView(), flashing: alarms.flashing, flashScreen: settings.get('flash') !== 'tile', values: vv,
             worst: alarms.active().length ? 'alarm' : '', rpm: rpm === null ? null : Math.round(rpm / 10) * 10, flap: flapView(), locked: panicked ? 'Stop all is on' : faults.busy ? 'Not while the control units are read' : null,
             tune: Object.assign(tune.view(), { asked: tuneAsked, pin: pin.locked() ? pin.view('Engine map') : null }),
             xdrive: Object.assign(xdrive.view(), { wheel: wheelLine('on') }), wheel: wheelLine('flap'), warm: tab === WARMUP ? warmView() : null, tyres: tab === TYRES ? tyreView() : null, faults: faultsNow(), scroll };
-        const cv = ctx.canvas(UI.W, UI.H) || new Canvas(UI.W, UI.H);
         UI.draw(cv, G, ctx.theme(), v, act);
         await ui.image('MAIN_GFX', cv);
     };
 
     if (ui.onVisible) ui.onVisible((name, on) => { if (name !== 'MAIN') return; if (on) tune.opened(); else pin.lock(); });
-    const go = (i) => { tab = (i + UI.TABS.length) % UI.TABS.length; detail = null; return render(); };
+    const go = (i) => { splashEnd = 0; tab = (i + UI.TABS.length) % UI.TABS.length; detail = null; return render(); };
     [['BTN_ACK', 'ack'], ['BTN_OPEN', 'open'], ['BTN_CLOSE', 'close'], ['BTN_OEM', 'oem'], ['BTN_DRIVE', 'drive'], ['BTN_SCAN', 'scan'], ['BTN_CLEAR', 'clear']].forEach((b) => {
         if (ctx.hideButton) ctx.hideButton(b[0]);        // drawn on the page where the kit runs the screen
         ui.onClick(b[0], () => {

@@ -36,6 +36,7 @@ function draw(cv, G, t, v, act) {
     cv.clear(t.bg);
     G.frame(cv, t, TABS, v.tab, [v.demo && { text: 'DEMO', color: t.warn }, v.tab === 3 && v.flap.simulated && { text: 'SIM', color: t.warn },
         (v.xdrive.mode === 'RWD' || v.xdrive.mode === 'REQUESTED') && { text: 'RWD', color: t.crit }]);
+    if (v.splash) return splash(cv, G, v, act);
     const B = G.pageBottom(cv), top = G.TOP + STRIP_H + 10, on = v.flashing && flashOn();
     if (on && v.flashScreen) {
         cv.fillRect(0, G.TOP - 6, W, B - G.TOP + 14, G.withAlpha(RED, 0.3));
@@ -52,6 +53,14 @@ function draw(cv, G, t, v, act) {
     return cv;
 }
 
+/** The full logo as the app opens; a touch ends it. */
+function splash(cv, G, v, act) {
+    const w = LOGO.full.w / (cv.textScale || 1), h = LOGO.full.h / (cv.textScale || 1), B = G.pageBottom(cv);
+    if (v.splash === 'logo') cv.blit(picture(cv, G, 'wolf_performance', w, h, (c) => LOGO.full.draw(c, w), LOGO.full.soft), Math.round((W - w) / 2), Math.round(G.TOP + (B - G.TOP - h) / 2));
+    if (cv.own) cv.target(0, G.TOP, W, B - G.TOP, act.splashDone, 'splash', 0);
+    return cv;
+}
+
 /* ---------------------------------------------------------------- the strip -- */
 function strip(cv, G, t, v, act, on) {
     const y = G.TOP + 2, s = v.strip, w = R - L;
@@ -65,7 +74,10 @@ function strip(cv, G, t, v, act, on) {
     }
     const strong = s.kind === 'alarm' || s.kind === 'warn', action = s.kind === 'alarm' ? (v.flashing ? 'Acknowledge' : null) : s.kind === 'missed' ? 'OK' : null;
     const size = s.kind === 'alarm' ? 30 : 24, opt = { font: strong ? 'bold' : 'label' };
-    const rw = action && cv.own ? 210 : s.right ? cv.textWidth(s.right, 22) + 30 : 0;
+    // the logo at the end; a warning, or a list of what is not watched, has the strip to itself
+    const k = cv.textScale || 1, logo = s.kind === 'ok' || s.kind === 'idle' ? LOGO.bar.w / k + 36 : 0;
+    if (logo) cv.blit(picture(cv, G, 'wolf_bar', LOGO.bar.w / k, LOGO.bar.h / k, (c) => LOGO.bar.draw(c, LOGO.bar.w / k), LOGO.bar.soft), Math.round(R - 18 - LOGO.bar.w / k), Math.round(y + (STRIP_H - LOGO.bar.h / k) / 2));
+    const rw = logo + (action && cv.own ? 210 : s.right ? cv.textWidth(s.right, 22) + 30 : 0);
     cv.text(fit(cv, s.text, size, w - 44 - rw, opt), L + 24, y + STRIP_H / 2 + size * 0.36, size, s.kind === 'alarm' ? '#ffffff' : strong ? c : t.text, opt);
     if (action && cv.own) {
         const bx = R - 200;
@@ -74,7 +86,7 @@ function strip(cv, G, t, v, act, on) {
             cv.text(action, bx + 96, y + 34, 22, '#8a0208', { align: 'center', font: 'bold' });
             cv.target(L, y, w, STRIP_H, act.ack, 'ack', 6);
         } else G.button(cv, t, bx, y + 7, 192, STRIP_H - 14, action, act.ack, { key: 'ack' });
-    } else if (s.right) cv.text(s.right, R - 18, y + 34, 22, strong ? '#ffffff' : t.dim, { align: 'right', font: 'label' });
+    } else if (s.right) cv.text(s.right, R - 18 - logo, y + 34, 22, strong ? '#ffffff' : t.dim, { align: 'right', font: 'label' });
 }
 
 /* -------------------------------------------------------------- the monitor -- */
@@ -84,11 +96,11 @@ function monitor(cv, G, t, v, top, B, on) {
     const pw = 390, boost = v.values.boost, oil = v.values.oilPress;
     dial(cv, G, t, L, top, pw, B - top, boost, on);
     dial(cv, G, t, 684, top, pw, B - top, oil, on);
-    // the badge between them, the engine speed under it
-    const cx = (L + pw + 684) / 2, size = 238, ly = Math.round(top + (B - top - 340) / 2);
-    const pic = picture(cv, G, 'wolf_badge', size, size, (c) => LOGO.draw(c, size), LOGO.soft);
+    // the wolf between them, a pixel of it on a pixel of the screen (no seams between its cells), the engine speed under it
+    const cx = (L + pw + 684) / 2, lw = LOGO.wolf.w / (cv.textScale || 1), size = LOGO.wolf.h / (cv.textScale || 1), ly = Math.round(top + (B - top - size - 102) / 2);
+    const pic = picture(cv, G, 'wolf_head', lw, size, (c) => LOGO.wolf.draw(c, lw), LOGO.wolf.soft);
     if (v.worst === 'alarm') G.halo(cv, cx - size / 2 + 4, ly + 4, size - 8, size - 8, size / 2, RED, on ? 0.9 : 0.4, 26);
-    cv.blit(pic, Math.round(cx - size / 2), ly);
+    cv.blit(pic, Math.round(cx - lw / 2), ly);
     cv.text(v.rpm === null ? '--' : G.fmt(v.rpm).replace(/\B(?=(\d{3})+$)/, ','), cx, ly + size + 58, 46, v.rpm === null ? t.dim : t.text, { align: 'center', font: 'num' });
     cv.text('rpm', cx, ly + size + 86, 22, t.dim, { align: 'center', font: 'label' });
     // the five others, one under the other

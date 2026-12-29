@@ -2,7 +2,7 @@
   "id": "wolf_monitor",
   "title": "Wolf Monitor",
   "description": "Boost, oil pressure, intake air, transmission, coolant, oil temperature and ethanol with your own warning limits that flash red, tyre pressures and temperatures, warm-up, exhaust valve, engine map and Max Cooling (bootmod3 / MHD), xDrive off (experimental) and a fault reader",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "vendor": "custom",
   "loggingId": "OAB1",
   "mguHmi": [
