@@ -2,7 +2,7 @@
 /**
  * sensors.js - the seven values and the engine speed, from the car's own signals where it sends them, else asked of the
  * engine unit (DME, 0x12) and the gearbox (EGS, 0x18). Read only: UDS 22, OBD 01, and 23 (a memory read) only for
- * bootmod3's ethanol channel when its address is set in app.json. Bar and deg C throughout.
+ * bootmod3: its marker, its control blocks (bm3_blocks.js) and an address set in app.json. Bar and deg C throughout.
  *
  *   read(key) -> { v, t, live, why, note }
  *     live   the value is recent enough to judge; why: what is wrong when it isn't; note: a doubt about a live value
@@ -13,11 +13,24 @@
  * Which identifier an engine unit fills differs: the candidates (app.json config.dids) are asked in order and the first
  * plausible answer is kept. The oil pressure ones are BMW's names from another engine unit's description (DME8FF): a
  * reading that never moved since the engine started says "not moving yet" and is not called OK (a low one still warns).
+ *
+ * Ethanol, the same for every sensor brand and CAN bus: the engine unit has turned the sensor's signal into a percentage,
+ * and where the tune keeps it is what counts. Tried by itself, in this order:
+ *   1. the standard values (ethanol.js: 550D, OBD 52), any tune
+ *   2. bootmod3, when its marker is in the engine unit (looked for unless MHD is picked): a place found with the gauge's
+ *      value on this build, else the two places known to hold it (ETH_AT and its copy), read only while both agree
+ *   3. setGauge(what the flex gauge shows): looks for the place in bootmod3's block (bm3find.js, Flex Fuel's, unchanged) or,
+ *      with MHD picked, around MHD's own settings (mhdfind.js, experimental: no place is known there)
+ * Everything found in the memory counts for the ignition cycle, then the marker is read again (flashed meanwhile?).
  */
+const path = require('path');
 const { Diag } = require('./kit/diag');
 const { DidReader } = require('./kit/dids');
 const { watchCondition } = require('./kit/condition');
 const { EthanolReader, SOURCES, ramSource } = require('./ethanol');
+const { Bm3Finder, markerRom, MARKER_SIZE, TO_CONFIRM, hex } = require('./bm3find');
+const { MhdFinder, program, baseOfProgram, BASE: MHD_BASE } = require('./mhdfind');
+const { MARKER, BLOCK_SIZE, BLOCKS, baseOf } = require('./bm3_blocks');
 
 const DME = 0x12;
 const EVERY = { oilPress: 0, boost: 0, iat: 2000, trans: 4000, coolant: 4000, oilTemp: 4000, ethanol: 8000, baro: 60000, rpm: 500 };
@@ -27,6 +40,11 @@ const FAILS = 3, RETRY_MS = 30000, RETRY_OIL_MS = 6000;
 const MOVES = { oilPress: 0.08, transSig: 1, boostFes: 0.04 };          // a value that never changed by this much is doubtful
 const KEYS = ['oilPress', 'boost', 'iat', 'trans', 'coolant', 'oilTemp', 'ethanol'];
 const BACKGROUND_MS = 1000, SHOWN_MS = 60;
+const LOOK_EVERY = 5000, GAUGE_WAIT = 5000, GAUGE_MS = 10 * 60000;         // a gauge value is looked for while it is fresh
+// where bootmod3 keeps E% in its block, and the copy: seen on one build (SEEN), taken on others only while the two agree
+const ETH_AT = 0x96, ETH_COPY = 0x140, SEEN = /^R4C9L8S02/, AGREE = 3;
+
+const NO_FILE = { readFileSync() { throw new Error('none'); }, writeFileSync() {} };
 
 /** One request to a unit at a time (the replies of two reads of a unit can be told apart, their refusals can't). */
 class OneAtATime extends Diag {
@@ -56,18 +74,138 @@ class Sensors {
         this.baro = 1.013; this.condition = undefined; this.psi = false;
         this.lastCar = 0; this.stopped = false; this.wasRunning = false; this.logged = {};
         const bm3 = ramSource((ctx.spec.config && ctx.spec.config.bm3Ethanol) || {});
-        this.ethSources = { std: SOURCES, bm3: bm3 ? [bm3].concat(SOURCES) : SOURCES };
+        this.bm3Set = bm3 ? [bm3].concat(SOURCES) : null;
+const keep = (name) => ({ file: ctx.dataDir ? path.join(ctx.dataDir, name) : null, fs: ctx.dataDir ? undefined : NO_FILE, log: this.log, now: this.now });
+        this.finders = { bm3: new Bm3Finder((s) => this._memRead(s), keep('bm3find.json')).load(), mhd: new MhdFinder((s) => this._memRead(s), keep('mhdfind.json')).load() };
+        this.tune = null;           // this ignition: { rom, base } of bootmod3's marker, { none, why } without it; null: not looked yet
+        this.known = false;         // the two known places agree
+        this.agreed = 0; this.gauge = null; this.lookAt = 0; this.ethAsked = false;
         this.eth = new EthanolReader((s) => this._ethRead(s), { sources: this._ethSources(), now: this.now });
         this.ethMoved = false;
     }
 
-    _ethSources() { return this.o.platform() === 'bm3' ? this.ethSources.bm3 : this.ethSources.std; }
+    /* ---------- ethanol: which places are read ---------- */
+    _mhd() { return this.o.platform() === 'mhd'; }
+    get finder() { return this.finders[this._mhd() ? 'mhd' : 'bm3']; }
+    _ethSources() {
+        if (this.bm3Set && this.o.platform() === 'bm3') return this.bm3Set;
+        const f = this.finder.s.found, t = this.tune;
+        if (!t || t.none || !(f || this.known)) return SOURCES;
+        const at = f ? { address: hex(f.address), type: f.type, exact: true } : { address: hex(t.base + ETH_AT), copy: hex(t.base + ETH_COPY), type: 'u8', exact: true };
+        const id = at.address + at.type + at.copy;
+        if (!this.bm3Now || this.bm3Now.id !== id) this.bm3Now = { id, list: [ramSource(at)].concat(SOURCES) };
+        return this.bm3Now.list;
+    }
+    _newSources() {
+        const l = this._ethSources();
+        if (l === this.eth.sources) return;
+        this.eth.setSources(l); this.ethMoved = false; this.fails.ethanol = 0; this.triedAt.ethanol = 0;
+    }
+    /** another tune, or a new ignition cycle: looked for anew */
+    _anew() { this.tune = null; this.known = false; this.agreed = 0; this.lookAt = 0; this.ethAsked = false; this._newSources(); }
     /** the platform setting changed */
-    platformChanged() { const l = this._ethSources(); if (l !== this.eth.sources) this.eth.setSources(l); }
+    platformChanged() { this._anew(); }
+
+    /** What the flex gauge shows now (%), or 0: forget what was found with it. */
+    setGauge(v) {
+        this.gauge = null;
+        if (!(v > 0)) { this.finder.forget(); this._newSources(); return; }
+        this.gauge = { v, at: this.now() };
+    }
+
+    /** Memory reads: only bootmod3's marker and control blocks, or MHD's 1 KB with MHD picked; never during a fault scan. */
+    _memRead(s) {
+        const d = s.data, at = ((d[1] << 24) | (d[2] << 16) | (d[3] << 8) | d[4]) >>> 0, inside = (from, n) => at >= from && at + d[5] <= from + n;
+        if (this.stopped || !this.diag.available || this.o.paused() || !this.awake()) return Promise.resolve(undefined);
+        if (s.sid === 0x22 && d[0] === 0xF1 && d[1] === 0x01) return this._ethRead(s);
+        const ok = this._mhd() ? inside(MHD_BASE, BLOCK_SIZE) : inside(MARKER, MARKER_SIZE) || BLOCKS.some((b) => inside(b.base, BLOCK_SIZE));
+        if (s.sid !== 0x23 || d[0] !== 0x14 || !ok) return Promise.reject(new Error('not the tune\'s memory'));
+        return this._ethRead(s);
+    }
+
+    /** One step of the look, now and then, beside the other reads (not awaited: the oil pressure goes on). */
+    _lookTick() {
+        const c = this.eth.current(), now = this.now();
+        if ((this.bm3Set && this.o.platform() === 'bm3') || this.looking || !this.ethAsked || now - this.lookAt < LOOK_EVERY) return;
+        if (c && c.value > 0 && c.source !== 'RAM' && now - c.at < STALE.ethanol) { this.gauge = null; return; }    // a standard value is filled: nothing to look for
+        this.lookAt = now; this.looking = true;
+        const done = () => { this.looking = false; };
+        this._look().catch((e) => { if (e.message !== 'cancelled') this.log.info('ethanol: ' + e.message); }).then(done, done);
+    }
+    async _look() {
+        const f = this.finder;
+        if (!this.tune && this._mhd()) {
+            const id = program(await this._memRead({ sid: 0x22, data: [0xF1, 0x01] }));
+            if (!id) return;                                             // no answer: asked again
+            if (f.s.rom && f.s.rom !== id) f.forget();
+            const base = baseOfProgram(id);
+            this.log.info('ethanol: MHD, DME software ' + id + (base === null ? ', its memory is not known' : ''));
+            this.tune = base === null ? { none: true, rom: id, why: 'DME software ' + id.slice(-4) + ' not known yet' } : { rom: id, base, mhd: true };
+            this._newSources();
+            return;
+        }
+        if (!this.tune) {
+            let rom;
+            try { rom = markerRom(await f.bytes(MARKER, MARKER_SIZE)); } catch (e) {
+                if (/refuses/.test(e.message)) this.tune = { none: true, why: this.o.platform() === 'bm3' ? 'DME refuses memory reads' : null };
+                throw e;
+            }
+            if (!rom) { this.tune = { none: true, why: this.o.platform() === 'bm3' ? 'No bootmod3 in this DME' : null }; return; }
+            if (f.s.rom && f.s.rom !== rom) { this.log.info('ethanol: bootmod3 build ' + f.s.rom + ' is now ' + rom); f.forget(); }
+            const base = baseOf(rom);
+            this.log.info('ethanol: bootmod3 build ' + rom + (base === null ? ', its memory is not known' : ''));
+            this.tune = base === null ? { none: true, rom, why: 'bootmod3 build not known yet' } : { rom, base };
+            this._newSources();
+            return;
+        }
+        if (this.tune.none) return;
+        const g = this.gauge;
+        if (g && this.now() - g.at > GAUGE_MS) this.gauge = null;
+        else if (g && this.now() - g.at >= GAUGE_WAIT) {
+            const r = this.eth.current(), reads = r && r.source === 'RAM' && this.now() - r.at < STALE.ethanol;
+            if (reads && Math.abs(r.value - g.v) <= AGREE) { f.s.ok = this.tune.rom; f.save(); this.gauge = null; return; }       // it is right
+            if (f.s.found || (f.s.candidates && !f.s.candidates.length)) f.forget();      // (wrong, or nothing left: from the start)
+            this.known = false; f.s.not = this.tune.rom;                 // (kept with the search: the known places are wrong here)
+            const st = await f.scan(g.v);
+            this._settle();
+            if (!st.why) this.gauge = null;                              // else: tried again while the value is fresh
+            this._newSources();
+            return;
+        }
+        if (f.s.found) return;
+        if (f.s.candidates && f.s.candidates.length) { await f.watch(); this._settle(); if (f.s.found) this._newSources(); return; }
+        if (this.tune.mhd || this.known || f.s.not === this.tune.rom) return;
+        const [a] = await f.bytes(this.tune.base + ETH_AT, 1), [b] = await f.bytes(this.tune.base + ETH_COPY, 1);
+        this.agreed = a > 0 && b > 0 && a <= 100 && b <= 100 && Math.abs(a - b) <= AGREE ? this.agreed + 1 : 0;
+        this.twoSay = a + ' / ' + b;
+        if (this.agreed >= 2) { this.known = true; this.log.info('ethanol: bootmod3 reads ' + this.twoSay); this._newSources(); }
+    }
+
+    /** Several places left that say the same (a tune keeps the sensor's value and the one it uses): one of them is taken,
+     * once all followed the gauge through a change, or move together near its value for two minutes. */
+    _settle() {
+        const f = this.finder, s = f.s, l = s.found ? [] : f.ranked().filter((c) => typeof c.now === 'number');
+        const same = (x) => x.length && Math.max.apply(null, x.map((c) => c.now)) - Math.min.apply(null, x.map((c) => c.now)) <= 1;
+        const live = l.filter((c) => c.moves >= 2), followed = s.scans > 1 && s.hi - s.lo >= TO_CONFIRM;
+        const from = followed && same(l) ? l : f.reads >= 24 && same(live) ? live : [];
+        if (from.length) f.pick(from[0].key);
+    }
+
+    /** why there is no ethanol value, short enough for its tile */
+    _ethWhy(zero) {
+        const t = this.tune, f = this.finder;
+        if (t && !t.none) return this.gauge ? 'Searching the tune\'s memory' : f.s.candidates && f.s.candidates.length ? (f.reads < 30 ? 'Searching the tune\'s memory' : 'Set gauge again after refuel') : f.s.not === t.rom ? 'Not found, set gauge again' : 'Set gauge value in Settings';
+        if (t && t.why) return t.why;
+        if (zero) return 'DME sends 0 % - no sensor?';
+        const said = SOURCES.map((s) => this.eth.results[s.key]).filter((r) => r && r.state === 'refused')[0];
+        return said ? 'Not in this tune (NRC ' + said.nrc.toString(16).toUpperCase() + ')' : 'No answer from this DME';
+    }
 
     _ethRead(s) {
-        const echo = (u) => (s.sid === 0x23 ? u[0] === 0x63 : u[0] === s.sid + 0x40 && s.data.every((b, i) => u[i + 1] === b)) || (u[0] === 0x7F && u[1] === s.sid);
-        return this.diag.physical(DME, s.sid, s.data, 700, echo);
+const mem = s.sid === 0x23, d = s.data, size = mem ? d[5] : 0;
+        const echo = (u) => (mem ? u[0] === 0x63 && u.length === 1 + size : u[0] === s.sid + 0x40 && d.every((b, i) => u[i + 1] === b)) || (u[0] === 0x7F && u[1] === s.sid);
+        // (MHD's values are read with a 2-byte length, as mhd.js does)
+        return this.diag.physical(DME, s.sid, mem && this._mhd() ? [0x24, d[1], d[2], d[3], d[4], 0, size] : d, 700, echo);
     }
 
     _move(k, v) {
@@ -152,8 +290,9 @@ class Sensors {
         if (c && this.now() - c.at < STALE.ethanol) {
             if (c.value > 0) this.ethMoved = true;
             // 0 % all along: a DME without an ethanol sensor answers that too, so it is no reading
-            if (c.value === 0 && !this.ethMoved) return { v: null, t: c.at, live: false, why: 'DME sends 0 % - no sensor?' };
-            return { v: c.value, t: c.at, live: true };
+            if (c.value === 0 && !this.ethMoved) return { v: null, t: c.at, live: false, why: this._ethWhy(true) };
+            const sure = c.source !== 'RAM' || !this.known || !!this.finder.s.found || SEEN.test(this.tune.rom) || this.finder.s.ok === this.tune.rom;
+            return { v: c.value, t: c.at, live: true, info: sure ? null : 'Compare with your flex gauge' };
         }
         return { v: null, t: 0, live: false, why: this._why('ethanol') };
     }
@@ -163,7 +302,7 @@ class Sensors {
         if (!this.diag.available) return 'No diagnostic link';
         if (this.o.paused()) return 'Paused: reading faults';
         if ((this.fails[k] || 0) >= FAILS) {
-            if (k === 'ethanol') return 'No answer from this DME';
+            if (k === 'ethanol') return this._ethWhy(false);
             const raws = (this.cfg[k] || []).map((c) => this.rd.raws[this.rd.key(c)]).filter(Boolean);
             return raws.some((r) => /NRC/.test(r.why)) ? 'Not offered by this car' : raws.some((r) => r.why === 'out of range') ? 'Implausible answer' : 'No answer';
         }
@@ -189,6 +328,7 @@ class Sensors {
         let v = null;
         if (k === 'ethanol') {
             await this.eth.poll();
+            this.ethAsked = true;
             const c = this.eth.current();
             v = c && this.now() - c.at < 5000 ? c.value : null;
         } else {
@@ -226,6 +366,7 @@ class Sensors {
         const r = this.rpm(), runs = r !== null && r > 400;
         if (runs && !this.wasRunning) { delete this.first.oilPress; delete this.moved.oilPress; }
         this.wasRunning = runs;
+        this._lookTick();
         const go = async (k) => { if (this.active() && this._wanted(k) && this._due(k)) await this._one(k); };
         await go('baro');
         await go('rpm');
@@ -238,6 +379,7 @@ class Sensors {
 
     _loop() {
         if (this.stopped) return;
+        if (!this.awake() && this.tune) this._anew();
         const next = () => { if (!this.stopped) { this.timer = setTimeout(() => this._loop(), this.o.visible() ? SHOWN_MS : BACKGROUND_MS); if (this.timer.unref) this.timer.unref(); } };
         (this.active() ? this.round() : Promise.resolve()).catch((e) => this.log.warn('sensors: ' + (e && e.message || e))).then(next);
     }

@@ -36,6 +36,7 @@ It needs the GPU renderer and Controller gate tools from [idrive7-apps](https://
 - The limits are starting points, not BMW's figures. Set your own in Settings.
 - The oil pressure identifiers are unconfirmed on the B58.
 - Do not control the exhaust valve, engine map or xDrive from another app at the same time.
+- Ethanol works with any flex fuel sensor the engine unit reads, if the tune fills a standard value or is a known bootmod3 build. For MHD there is an experimental search.
 - Do not operate the app while driving.
 
 More detail: [apps/wolf_monitor/README.md](apps/wolf_monitor/README.md).

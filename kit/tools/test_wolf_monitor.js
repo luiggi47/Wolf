@@ -176,6 +176,94 @@ const CDS = 'de.bmw.infotainment.vehicle.CDS';
         for (const [p, c] of [['off', cfg], ['bm3', {}]]) { const x = fakeCar({ 0x12: answers(DMEMAP()), 0x18: EGS }), y = await sensorsFor(x, p, c); await sleep(1200); assert(x.log.indexOf('12:22550D') >= 0); assert(!x.log.some((l) => /^12:23/.test(l))); y.stop(); }
     });
 
+    /* ---------- ethanol on bootmod3 ---------- */
+    const BASE = 0x60038000, MARK = 0x807FFE50;
+    // an engine unit with bootmod3's marker and block; its standard ethanol values stay at 0 %
+    const bm3Car = (o) => {
+        const mem = { rom: 'R4C9L8S02', eth: 10, set: 10, copy: 0, refuse: false }, std = DMEMAP(); std['22550D'] = '62550D00'; std['0152'] = '415200';
+        Object.assign(mem, o);
+        const car = fakeCar({ 0x18: EGS, 0x12: (key) => {
+            if (key.slice(0, 2) !== '23') return mem.refuseStd && /^(22550D|0152)$/.test(key) ? undefined : answers(std)(key);
+            if (mem.refuse) return undefined;
+            const at = parseInt(key.slice(4, 12), 16), n = parseInt(key.slice(12), 16), marker = Buffer.alloc(0xFF), block = Buffer.alloc(0x400, 0xEE);
+            marker.write('BM3_X~|~_#' + mem.rom + '_', 'latin1'); block[0x96] = mem.eth; block[0x140] = mem.copy; block[0x29] = mem.set;
+            const from = at >= MARK ? marker.slice(at - MARK, at - MARK + n) : at >= BASE && at + n <= BASE + 0x400 ? block.slice(at - BASE, at - BASE + n) : null;
+            return from ? [0x63].concat(Array.from(from)) : undefined;
+        } });
+        car.mem = mem; return car;
+    };
+    const ethRig = async (car, dir, platform) => {
+        const st = { platform: platform || 'bm3', paused: false }, diag = await new OneAtATime(car.signals, quiet).init(); diag.quiet = true;
+        const s = new Sensors({ signals: car.signals, log: quiet, dataDir: dir, spec: { config: SPEC.config } }, diag, { visible: () => true, paused: () => st.paused, platform: () => st.platform });
+        s.st = st; s.start(); return s;
+    };
+    const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wolf-eth-'));
+    const memReads = (car) => car.log.filter((l) => /^12:23/.test(l));
+    const until = async (f, s) => { for (let i = 0; i < 150 && !f(); i++) { if (s) s.lookAt = 0; await sleep(20); } assert(f(), String(f)); };
+    const own = (car) => { memReads(car).forEach((l) => { const at = parseInt(l.slice(7, 15), 16), n = parseInt(l.slice(15), 16); assert(n <= 64 && ((at >= MARK && at + n <= MARK + 255) || (at >= BASE && at + n <= BASE + 0x400)), l); }); assert(car.log.every((l) => /:(22|23|01)/.test(l))); };
+    const gauge = (s, v) => { s.setGauge(v); s.gauge.at -= 6000; };
+
+    await t('ethanol, nothing set up: bootmod3 is noticed and its value read, only from its own memory; a change is followed', async () => {
+        for (const p of ['off', 'bm3']) {
+            const car = bm3Car({ copy: 40, eth: 40 }), s = await ethRig(car, tmp(), p); await until(() => s.read('ethanol').v === 40, s);
+            assert.strictEqual(s.read('ethanol').info, null); car.mem.eth = car.mem.copy = 62; s.triedAt.ethanol = 0; await until(() => s.read('ethanol').v === 62); own(car); s.stop();
+        }
+    });
+    await t('ethanol: standard values answered or refused, both end at bootmod3\'s; another build says compare, until the gauge agrees', async () => {
+        const car = bm3Car({ copy: 40, eth: 40, refuseStd: true, rom: 'F4C9L8A00' }), s = await ethRig(car, tmp(), 'off'); await until(() => s.read('ethanol').v === 40, s);
+        assert(/Compare/.test(s.read('ethanol').info)); gauge(s, 41); await until(() => s.read('ethanol').info === null, s); assert.strictEqual(s.read('ethanol').v, 40); s.stop();
+    });
+    await t('ethanol: the two known places disagree: no value; the gauge\'s value finds it, kept over a restart', async () => {
+        const dir = tmp(), car = bm3Car({ copy: 77 }), s = await ethRig(car, dir); await until(() => s.twoSay, s); await sleep(200); s.lookAt = 0; await sleep(100);
+        assert.strictEqual(s.known, false); assert(!s.read('ethanol').live); assert(/Settings/.test(s.read('ethanol').why), s.read('ethanol').why);
+        gauge(s, 10); await until(() => s.finder.s.candidates, s); assert(/Searching/.test(s.read('ethanol').why)); let n = 0;
+        await until(() => { car.mem.eth = 10 + (n++ >> 2) % 2; return s.finder.s.found; }, s); assert.strictEqual(s.finder.s.found.address, BASE + 0x96);
+        await until(() => s.read('ethanol').live, s); s.stop(); own(car);
+        car.mem.eth = 55; const again = await ethRig(car, dir); await until(() => again.read('ethanol').v === 55, again);
+        gauge(again, 10); await until(() => !again.finder.s.found && !again.gauge, again); again.setGauge(0); assert.strictEqual(again.finder.s.candidates, null); again.stop();
+    });
+    await t('ethanol: a search that found nothing starts again with the next gauge value', async () => {
+        const car = bm3Car({ copy: 77 }), s = await ethRig(car, tmp()); await until(() => s.tune, s); gauge(s, 60); await until(() => s.finder.s.candidates, s); assert.strictEqual(s.finder.s.candidates.length, 0);
+        assert(/set gauge again/.test(s.read('ethanol').why)); gauge(s, 10); await until(() => (s.finder.s.candidates || []).length > 0, s); s.stop();
+    });
+    await t('ethanol: another build after an update: the old place is not read', async () => {
+        const dir = tmp(), car = bm3Car({ copy: 77 }), s = await ethRig(car, dir); await until(() => s.tune, s); gauge(s, 10); await until(() => s.finder.s.candidates, s); s.finder.pick('150:u8'); assert(s.finder.s.found); s.stop();
+        car.mem.rom = 'F4C9L8A00'; const n = await ethRig(car, dir); await until(() => n.tune, n); assert(!n.finder.s.found); assert(!n.eth.sources.some((x) => x.ram)); n.stop();
+    });
+    await t('ethanol: no bootmod3, an unknown build, memory refused: said why', async () => {
+        for (const [o, p, say] of [[{ refuse: true }, 'bm3', /refuses/], [{ rom: '' }, 'bm3', /No bootmod3/], [{ rom: 'ZZZZZZZZZ' }, 'off', /build not known/], [{ refuse: true }, 'off', /0 %/], [{ refuse: true, refuseStd: true }, 'off', /NRC 31/]]) {
+            const s = await ethRig(bm3Car(o), tmp(), p); await until(() => s.tune, s); if (o.refuseStd) s.fails.ethanol = 3;
+            assert(say.test(s.read('ethanol').why), s.read('ethanol').why); s.stop();
+        }
+    });
+    await t('ethanol: a filled standard value is enough on every tune, and MHD\'s memory is never read', async () => {
+        for (const p of ['mhd', 'off', 'bm3']) { const car = fakeCar({ 0x12: answers(DMEMAP()), 0x18: EGS }), s = await ethRig(car, tmp(), p); await until(() => s.read('ethanol').live); s.lookAt = 0; await sleep(300);
+            assert(Math.abs(s.read('ethanol').v - 37.6) < 0.1); assert.strictEqual(memReads(car).length, 0); s.stop(); }
+        const car = bm3Car({ refuseStd: true }), s = await ethRig(car, tmp(), 'mhd'); s.fails.ethanol = 2; await until(() => /NRC 31/.test(s.read('ethanol').why), s); assert.strictEqual(memReads(car).length, 0); s.stop();
+    });
+
+    // MHD: the software list, and 1 KB with the sensor's value and the one in use (a float and a byte), a setting and the map
+    const mhdCar = (sw, m) => { const std = DMEMAP(); delete std['22550D']; delete std['0152'];
+        std['22F101'] = '62F101' + '00'.repeat(17) + '08' + '0000' + sw + '010203' + '0D00001234010203';
+        const car = fakeCar({ 0x18: EGS, 0x12: (key) => { if (key.slice(0, 2) !== '23') return answers(std)(key);
+            const at = parseInt(key.slice(4, 12), 16) - 0xB0006000, n = parseInt(key.slice(12), 16), b = Buffer.alloc(0x400, 0xEE);
+            b.writeFloatLE(m.eth, 0x120); b[0x200] = Math.round(m.eth); b[0x40] = 40; b[0xFD] = 2;
+            return key.slice(2, 4) === '24' && at >= 0 && at + n <= 0x400 ? [0x63].concat(Array.from(b.slice(at, at + n))) : undefined; } }); return car; };
+    await t('ethanol, MHD: nothing read from memory until the gauge is set; found when it moves, or after a fill-up; kept', async () => {
+        const m = { eth: 40.2 }, dir = tmp(), car = mhdCar('5C64', m), s = await ethRig(car, dir, 'mhd'); await until(() => s.tune, s); s.lookAt = 0; await sleep(100); s.fails.ethanol = 3;
+        assert.strictEqual(memReads(car).length, 0); assert(/Settings/.test(s.read('ethanol').why), s.read('ethanol').why);
+        gauge(s, 40); await until(() => s.finder.s.candidates, s); assert(/Searching/.test(s.read('ethanol').why)); assert(!s.finder.s.found);
+        m.eth = 61.7; gauge(s, 62); await until(() => s.finder.s.found, s); await until(() => s.read('ethanol').live, s); assert(Math.abs(s.read('ethanol').v - 62) < 1); s.stop();
+        assert(memReads(car).every((l) => /^12:2324B00060|^12:2324B00061|^12:2324B00062|^12:2324B00063/.test(l))); assert(car.log.every((l) => /:(22|23|01)/.test(l)));
+        m.eth = 30.4; const n = await ethRig(car, dir, 'mhd'); await until(() => n.read('ethanol').live, n); assert(Math.abs(n.read('ethanol').v - 30) < 1); n.stop();
+        const w = { eth: 40.2 }, x = await ethRig(mhdCar('5D55', w), tmp(), 'mhd'); await until(() => x.tune, x); gauge(x, 40); await until(() => x.finder.s.candidates, x); let i = 0;
+        await until(() => { w.eth = 40 + ((i++ >> 2) % 2) * 0.8; return x.finder.s.found; }, x); x.stop();
+    });
+    await t('ethanol, MHD on other DME software: said, nothing read', async () => {
+        const car = mhdCar('5B31', { eth: 40 }), s = await ethRig(car, tmp(), 'mhd'); await until(() => s.tune, s); gauge(s, 40); s.lookAt = 0; await sleep(200);
+        s.fails.ethanol = 3; assert(/5B31 not known/.test(s.read('ethanol').why), s.read('ethanol').why); assert.strictEqual(memReads(car).length, 0); s.stop();
+    });
+
     /* ---------- faults ---------- */
     const faultRig = async (units, standing) => {
         const car = fakeCar(units), diag = await new OneAtATime(car.signals, quiet).init(), busy = [];

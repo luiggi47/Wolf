@@ -10,6 +10,7 @@
  *   tyres.js     the wheels                 warmup.js   warm or not, and in how many minutes
  *   ui.js        the pages                  logo_img.js   the badge
  *
+ *   ethanol.js, bm3find.js   the ethanol content, and where bootmod3 keeps it: unchanged from Flex Fuel
  *   pin.js       the map's PIN              cancel_hold.js, wheel_link.js   the Cancel key held: valve or xDrive
  *
  * All of them share one diagnostic link, one request at a time. Nothing is written to the car but, each on a press: the
@@ -183,7 +184,7 @@ mgu.run({ async start(ctx) {
         const r = values[c.key] || { v: null, live: false, why: 'Waiting for data' }, level = alarms.level(c.key), lim = r.lim || {};
         const v = r.live ? r.v : null;
         const lims = [lim.low != null && 'Min ' + show(c, lim.low), lim.high != null && 'Max ' + show(c, lim.high)].filter(Boolean).join(', ');
-        let sub = r.live ? (lims ? lims + ' ' + unitOf(c.kind) : 'No limit set') : r.why || 'No data';
+        let sub = r.live ? r.info || (lims ? lims + ' ' + unitOf(c.kind) : 'No limit set') : r.why || 'No data';
         if (c.engine && r.live && r.note && level !== 'alarm') sub = r.note;
         if (c.engine && level === 'idle') sub = alarms.running ? 'Engine starting' : rpmNow() === null ? 'No engine speed - not judged' : 'Engine off - not judged';
         const pk = peaks[c.key] === undefined ? null : 'Highest ' + show(c, peaks[c.key]);
@@ -343,6 +344,7 @@ mgu.run({ async start(ctx) {
         pin.settingChanged(key, value);
         if (key === 'demo') forget();
         if (key === 'tuner') sensors.platformChanged();
+        if (key === 'ethGauge') sensors.setGauge(Number(value));
         repaint();
         Promise.resolve(REFRESH_KEYS.indexOf(key) >= 0 || lost() ? controller.refresh() : controller.ident.platform !== controller.platform && controller.repick())
             .then(() => key === 'tuner' && tune.refresh()).then(() => key === 'xdrive' && xdrive.refresh())
