@@ -259,6 +259,22 @@ const CDS = 'de.bmw.infotainment.vehicle.CDS';
         const w = { eth: 40.2 }, x = await ethRig(mhdCar('5D55', w), tmp(), 'mhd'); await until(() => x.tune, x); gauge(x, 40); await until(() => x.finder.s.candidates, x); let i = 0;
         await until(() => { w.eth = 40 + ((i++ >> 2) % 2) * 0.8; return x.finder.s.found; }, x); x.stop();
     });
+    await t('ethanol, no tune picked: DME software MHD is known for is searched too, once the gauge is set; other software is said', async () => {
+        const m = { eth: 40.2 }, car = mhdCar('5C64', m), s = await ethRig(car, tmp(), 'off'); await until(() => s.tune, s); s.lookAt = 0; await sleep(100); s.fails.ethanol = 3;
+        const ram = () => memReads(car).filter((l) => /^12:2324/.test(l)); assert(s.tune.mhd); assert.strictEqual(ram().length, 0); assert(/NRC 31/.test(s.read('ethanol').why), s.read('ethanol').why);
+        gauge(s, 40); await until(() => s.finder.s.candidates, s); assert(/Searching/.test(s.read('ethanol').why)); await until(() => s.finder.reads >= 30, s); assert(/tap here/.test(s.read('ethanol').why), s.read('ethanol').why);
+        m.eth = 61.7; gauge(s, 62); await until(() => s.read('ethanol').live, s); assert(Math.abs(s.read('ethanol').v - 62) < 1); s.setGauge(0); assert(!s.finders.mhd.s.found); s.stop();
+        const x = await ethRig(mhdCar('5B31', { eth: 40 }), tmp(), 'off'); await until(() => x.tune, x); x.setGauge(40); x.fails.ethanol = 3; assert(/5B31 not known/.test(x.read('ethanol').why), x.read('ethanol').why); x.stop();
+    });
+    await t('ethanol check page: the 1 KB is read only while it is open, also on other software with MHD picked; what fits is marked', async () => {
+        for (const sw of ['5C64', '5B31']) {
+            const car = mhdCar(sw, { eth: 40 }), s = await ethRig(car, tmp(), 'mhd'); await until(() => s.tune, s); await sleep(150); assert.strictEqual(memReads(car).length, 0);
+            s.setCheck(true); await until(() => s.checkView(40).bytes); const v = s.checkView(40);
+            assert.strictEqual(v.bytes.length, 1024); assert.strictEqual(v.base, '0xB0006000'); assert(v.hits[0x200] && v.hits[0x120] && !v.hits[0xFD]); assert(v.lines[0].indexOf(sw) >= 0 && /NRC 31/.test(v.lines[0]), v.lines[0]);
+            s.setCheck(false); const n = memReads(car).length; await sleep(200); assert.strictEqual(memReads(car).length, n); assert(car.log.every((l) => /:(22|23|01)/.test(l))); s.stop();
+        }
+        const s = await ethRig(fakeCar({ 0x12: answers(DMEMAP()), 0x18: EGS }), tmp(), 'off'); s.setCheck(true); assert(s.checkView(0).wait); s.stop();
+    });
     await t('ethanol, MHD on other DME software: said, nothing read', async () => {
         const car = mhdCar('5B31', { eth: 40 }), s = await ethRig(car, tmp(), 'mhd'); await until(() => s.tune, s); gauge(s, 40); s.lookAt = 0; await sleep(200);
         s.fails.ethanol = 3; assert(/5B31 not known/.test(s.read('ethanol').why), s.read('ethanol').why); assert.strictEqual(memReads(car).length, 0); s.stop();

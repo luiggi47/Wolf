@@ -43,7 +43,8 @@ function draw(cv, G, t, v, act) {
         cv.strokeRoundRect(6, G.TOP - 2, W - 12, B - G.TOP + 6, 8, 8, RED);
     }
     strip(cv, G, t, v, act, on);
-    if (v.tab === 0) monitor(cv, G, t, v, top, B, on);
+    if (v.eth) ethanolCheck(cv, G, t, v.eth, act, top, B);
+    else if (v.tab === 0) monitor(cv, G, t, v, act, top, B, on);
     else if (v.tab === 1) warmup(cv, G, t, v, top, B, on);
     else if (v.tab === 2) tyres(cv, G, t, v, top, B, on);
     else if (v.tab === 3) exhaust(cv, G, t, v, act, top, B);
@@ -92,7 +93,7 @@ function strip(cv, G, t, v, act, on) {
 /* -------------------------------------------------------------- the monitor -- */
 const colour = (t, level) => (level === 'alarm' ? RED : level === 'warn' ? t.warn : level === 'ok' ? GO : t.dim);
 
-function monitor(cv, G, t, v, top, B, on) {
+function monitor(cv, G, t, v, act, top, B, on) {
     const pw = 390, boost = v.values.boost, oil = v.values.oilPress;
     dial(cv, G, t, L, top, pw, B - top, boost, on);
     dial(cv, G, t, 684, top, pw, B - top, oil, on);
@@ -106,6 +107,27 @@ function monitor(cv, G, t, v, top, B, on) {
     // the five others, one under the other
     const x = 1094, gap = 8, keys = ['iat', 'trans', 'coolant', 'oilTemp', 'ethanol'], h = (B - top - gap * (keys.length - 1)) / keys.length;
     keys.forEach((k, i) => row(cv, G, t, x, top + i * (h + gap), R - x, h, v.values[k], on));
+    if (cv.own) cv.target(x, top + 4 * (h + gap), R - x, h, act.ethanol, 'ethanol', 6);
+}
+
+/** For a photo: what the ethanol search asked and got, and the tune's 1 KB. Green: fits the value set; amber: it changed. */
+function ethanolCheck(cv, G, t, e, act, top, B) {
+    cv.roundRect(L, top, R - L, B - top, 6, G.withAlpha('#b4bccc', 0.08));
+    cv.text(e.title, L + 14, top + 25, 22, t.text, { font: 'bold' });
+    if (cv.own) G.button(cv, t, R - 130, top + 6, 122, 44, 'Back', act.ethanol, { key: 'ethback' });
+    e.lines.forEach((s, i) => cv.text(fit(cv, s, 19, R - L - (i ? 28 : 170), { literal: true }), L + 14, top + 48 + i * 23, 19, t.text, { literal: true }));
+    if (!e.bytes) { cv.text(e.wait, L + 14, top + 130, 26, t.warn, { font: 'label' }); return; }
+    const y0 = top + 82, rows = 16, n = e.bytes.length / rows, dy = (B - y0 - 6) / rows, x0 = L + 66, dx = (R - x0 - 8) / n;
+    for (let r = 0; r < rows; r++) {
+        const y = y0 + (r + 0.78) * dy;
+        cv.text((r * n).toString(16).toUpperCase(), x0 - 12, y, 17, t.dim, { align: 'right', literal: true });
+        for (let i = 0; i < n; i++) {
+            const at = r * n + i, b = e.bytes[at], hit = e.hits[at], x = x0 + i * dx;
+            if (hit) cv.fillRect(x - 1, y - 15, dx - 1, 19, G.withAlpha(GO, 0.35));
+            if (!b && !hit) cv.fillRect(x + 8, y - 6, 3, 3, t.dim);
+            else cv.text((b < 16 ? '0' : '') + b.toString(16).toUpperCase(), x, y, 17, e.moved[at] ? t.warn : t.text, { literal: true });
+        }
+    }
 }
 
 function dial(cv, G, t, x, y, w, h, d, on) {

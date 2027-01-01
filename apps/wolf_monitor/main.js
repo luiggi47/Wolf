@@ -76,7 +76,7 @@ mgu.run({ async start(ctx) {
     const parked = watchParked(ctx, log);
 
     /* ---------- the fault reader ---------- */
-    let detail = null;
+    let detail = null, ethPage = false;
     const scroll = { y: 0, max: 0 };
     const faults = new Faults({
         diag, log, dataDir: ctx.dataDir, all: () => settings.get('scope') === 'all', demo: demoOn, changed: repaint, onBusy: () => {},
@@ -292,6 +292,7 @@ mgu.run({ async start(ctx) {
         xdriveOff: send(() => xdrive.requestOff()), xdriveOn: send(() => xdrive.requestOn()),
         open: press('OPEN'), close: press('CLOSED'), oem: press('OEM'), drive: press('DRIVE'),
         pinDigit: (n) => () => { pin.digit(n); repaint(); }, pinBack: () => { pin.back(); repaint(); },
+        ethanol: () => { ethPage = !ethPage; sensors.setCheck(ethPage); repaint(); },
         splashDone: () => { splashEnd = 0; repaint(); },
         ack: () => { if (alarms.active().length) alarms.ack(); else alarms.dismiss(); repaint(); },
         scan: () => { detail = null; scroll.y = 0; return faults.scan(); },
@@ -326,13 +327,14 @@ mgu.run({ async start(ctx) {
         const v = { tab, splash: splashing(!!cv.place), demo: demoOn(), strip: stripView(), flashing: alarms.flashing, flashScreen: settings.get('flash') !== 'tile', values: vv,
             worst: alarms.active().length ? 'alarm' : '', rpm: rpm === null ? null : Math.round(rpm / 10) * 10, flap: flapView(), locked: panicked ? 'Stop all is on' : faults.busy ? 'Not while the control units are read' : null,
             tune: Object.assign(tune.view(), { asked: tuneAsked, pin: pin.locked() ? pin.view('Engine map') : null }),
-            xdrive: Object.assign(xdrive.view(), { wheel: wheelLine('on') }), wheel: wheelLine('flap'), warm: tab === WARMUP ? warmView() : null, tyres: tab === TYRES ? tyreView() : null, faults: faultsNow(), scroll };
+            xdrive: Object.assign(xdrive.view(), { wheel: wheelLine('on') }), wheel: wheelLine('flap'), warm: tab === WARMUP ? warmView() : null, tyres: tab === TYRES ? tyreView() : null, faults: faultsNow(), scroll,
+            eth: ethPage && tab === 0 ? Object.assign(sensors.checkView(Number(settings.get('ethGauge')) || 0), { title: 'Ethanol check, version ' + (ctx.spec.version || '?') + ', platform ' + settings.get('tuner') }) : null };
         UI.draw(cv, G, ctx.theme(), v, act);
         await ui.image('MAIN_GFX', cv);
     };
 
     if (ui.onVisible) ui.onVisible((name, on) => { if (name !== 'MAIN') return; if (on) tune.opened(); else pin.lock(); });
-    const go = (i) => { splashEnd = 0; tab = (i + UI.TABS.length) % UI.TABS.length; detail = null; return render(); };
+    const go = (i) => { splashEnd = 0; tab = (i + UI.TABS.length) % UI.TABS.length; detail = null; if (ethPage) act.ethanol(); return render(); };
     [['BTN_ACK', 'ack'], ['BTN_OPEN', 'open'], ['BTN_CLOSE', 'close'], ['BTN_OEM', 'oem'], ['BTN_DRIVE', 'drive'], ['BTN_SCAN', 'scan'], ['BTN_CLEAR', 'clear']].forEach((b) => {
         if (ctx.hideButton) ctx.hideButton(b[0]);        // drawn on the page where the kit runs the screen
         ui.onClick(b[0], () => {
